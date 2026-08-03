@@ -1,0 +1,23 @@
+# Logs y depuración
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Dependencias y Bundles de compilación de Vite
+node_modules/
+dist/
+dist-ssr/
+
+# Variables de entorno
+.env
+.env.*
+!.env.example
+
+# IDEs y SO
+.vscode/
+.idea/
+.DS_Store
+*.sw?

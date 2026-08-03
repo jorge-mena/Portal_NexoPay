@@ -1,0 +1,68 @@
+# ==============================================================================
+# NEXOPAY GATEWAY - ROOT GITIGNORE (MAESTRO Y RECURSIVO)
+# Protege globalmente la raíz del backend y todos los subproyectos y apps frontend
+# ==============================================================================
+
+# Dependencias (aplicadas de forma recursiva en todos los subdirectorios del proyecto)
+**/node_modules/
+node_modules/
+.pnp/
+.pnp.js
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Artefactos de Compilación, Bundles JS/CSS y cachés de build
+**/dist/
+dist/
+dist-ssr/
+build/
+*.tsbuildinfo
+.turbo/
+.cache/
+.next/
+out/
+coverage/
+.nyc_output/
+
+# Variables de Entorno y Credenciales del Sistema (CRÍTICO POR SEGURIDAD)
+.env
+.env.*
+!.env.example
+!.env.template
+**/.env
+**/.env.*
+!**/.env.example
+!**/.env.template
+*.pem
+*.key
+*.cert
+*.pfx
+jwt*.json
+id_rsa*
+
+# Base de Datos SQLite y archivos de estado local de Prisma/ORM
+*.sqlite
+*.sqlite3
+*.db
+*.db-journal
+test.db
+
+# Archivos del Sistema Operativo y Configuración Privada de IDEs
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+*.tmp
+*.log
+
+# Carpetas de Agentes IA y herramientas de generación local
+.gemini/
+.system_generated/

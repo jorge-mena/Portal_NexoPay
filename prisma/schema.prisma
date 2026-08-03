@@ -1,0 +1,441 @@
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+enum AccountStatus {
+  ACTIVE
+  FROZEN
+  CLOSED
+}
+
+enum TransactionStatus {
+  PENDING
+  RECEIVED
+  VALIDATED
+  ENQUEUED
+  PROCESSING
+  SETTLED
+  REJECTED
+  FAILED
+}
+
+enum IsoMessageType {
+  PACS_008
+  CAMT_054
+  PACS_004
+}
+
+enum IdempotencyStatus {
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
+enum OutboxStatus {
+  PENDING_PUBLISH
+  PUBLISHED
+  FAILED
+  ROUTING_ERROR
+}
+
+enum WebhookDeliveryStatus {
+  PENDING
+  DELIVERED
+  FAILED_PERMANENTLY
+}
+
+enum ReconciliationStatus {
+  OK
+  DISCREPANCY
+}
+
+model Account {
+  id              String        @id @default(uuid())
+  accountNumber   String        @unique
+  iban            String        @unique
+  bic             String
+  currency        String
+  balance         Decimal       @db.Decimal(18, 4)
+  reservedBalance Decimal       @default(0) @db.Decimal(18, 4)
+  status          AccountStatus @default(ACTIVE)
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  outgoingTransactions Transaction[]       @relation("SourceAccount")
+  incomingTransactions Transaction[]       @relation("DestinationAccount")
+  webhookEndpoints     WebhookEndpoint[]
+}
+
+model Transaction {
+  id                   String            @id @default(uuid())
+  transactionRef       String            @unique
+  endToEndId           String
+  sourceAccountId      String
+  destinationAccountId String
+  amount               Decimal           @db.Decimal(18, 4)
+  currency             String
+  status               TransactionStatus @default(PENDING)
+  msgType              IsoMessageType    @default(PACS_008)
+  
+  rawPayloadJson       Json
+  isoXmlPayload        String?           @db.Text
+  failureReason        String?
+  retryCount           Int               @default(0)
+  lastError            String?
+
+  createdAt            DateTime          @default(now())
+  updatedAt            DateTime          @updatedAt
+
+  sourceAccount      Account @relation("SourceAccount", fields: [sourceAccountId], references: [id])
+  destinationAccount Account @relation("DestinationAccount", fields: [destinationAccountId], references: [id])
+  messageLogs        MessageLog[]
+
+  @@index([status])
+  @@index([endToEndId])
+}
+
+model IdempotencyKey {
+  id           String            @id @default(uuid())
+  key          String            @unique
+  accountId    String?
+  merchantId   String?
+  status       IdempotencyStatus @default(PROCESSING)
+  statusCode   Int?
+  responseBody Json?
+  expiresAt    DateTime
+  createdAt    DateTime          @default(now())
+  updatedAt    DateTime          @updatedAt
+
+  @@index([key])
+  @@index([merchantId])
+}
+
+model OutboxEvent {
+  id            String       @id @default(uuid())
+  aggregateType String
+  aggregateId   String
+  eventType     String
+  partitionKey  String       @default("legacy-key")
+  payload       Json
+  status        OutboxStatus @default(PENDING_PUBLISH)
+  retryCount    Int          @default(0)
+  lastError     String?
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  @@index([status, createdAt])
+}
+
+model MessageLog {
+  id            String   @id @default(uuid())
+  transactionId String?
+  topic         String
+  partition     Int?
+  offset        BigInt?
+  eventType     String
+  payload       Json
+  createdAt     DateTime @default(now())
+
+  transaction Transaction? @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+
+  @@index([transactionId])
+}
+
+model WebhookEndpoint {
+  id         String   @id @default(uuid())
+  accountId  String?
+  merchantId String?
+  url        String
+  secret     String
+  isActive   Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  account      Account?  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  merchant     Merchant? @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+  deliveryLogs WebhookDeliveryLog[]
+}
+
+model WebhookDeliveryLog {
+  id                String                @id @default(uuid())
+  endpointId        String
+  eventId           String
+  eventType         String
+  payload           Json
+  status            WebhookDeliveryStatus @default(PENDING)
+  attemptCount      Int                   @default(0)
+  nextRetryAt       DateTime              @default(now())
+  lastResponseCode  Int?
+  requestDurationMs Int?
+  lastError         String?
+  createdAt         DateTime              @default(now())
+  updatedAt         DateTime              @updatedAt
+
+  endpoint WebhookEndpoint @relation(fields: [endpointId], references: [id], onDelete: Cascade)
+
+  @@index([status, nextRetryAt])
+}
+
+model LedgerSnapshot {
+  id                     String               @id @default(uuid())
+  snapshotDate           DateTime             @default(now())
+  totalMoneySupply       Decimal              @db.Decimal(18, 4)
+  totalDebits            Decimal              @db.Decimal(18, 4)
+  totalCredits           Decimal              @db.Decimal(18, 4)
+  discrepancyAmount      Decimal              @default(0) @db.Decimal(18, 4)
+  status                 ReconciliationStatus @default(OK)
+  watermarkTransactionId String?
+  details                Json?
+  createdAt              DateTime             @default(now())
+  updatedAt              DateTime             @updatedAt
+}
+
+// =============================================================================
+// PASARELA DE PAGOS — Modelos del Pivote Stripe-like
+// =============================================================================
+
+enum CardBrand {
+  VISA
+  MASTERCARD
+  AMEX
+  DISCOVER
+  UNKNOWN
+}
+
+enum PaymentIntentStatus {
+  REQUIRES_PAYMENT_METHOD
+  REQUIRES_CONFIRMATION
+  PROCESSING
+  REQUIRES_CAPTURE
+  SUCCEEDED
+  CANCELED
+  FAILED
+}
+
+enum CaptureMethod {
+  AUTOMATIC
+  MANUAL
+}
+
+enum BalanceTransactionType {
+  CHARGE
+  REFUND
+  PAYOUT
+  ADJUSTMENT
+}
+
+enum RefundStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+}
+
+enum PayoutStatus {
+  PENDING
+  IN_TRANSIT
+  PAID
+  FAILED
+  CANCELED
+}
+
+model Merchant {
+  id              String   @id @default(uuid())
+  name            String
+  email           String   @unique
+  publishableKey  String   @unique  // Prefijo pk_ — identificador público
+  secretKeyHash   String            // SHA-256 de la secret key (sk_...) — NUNCA se guarda en texto plano
+  isActive        Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  customers           Customer[]
+  webhookEndpoints    WebhookEndpoint[]
+  paymentIntents      PaymentIntent[]
+  refunds             Refund[]
+  payouts             Payout[]
+  balance             MerchantBalance?
+  balanceTransactions BalanceTransaction[]
+  dashboardUsers      DashboardUser[]
+
+  @@index([publishableKey])
+  @@index([secretKeyHash])
+}
+
+model MerchantBalance {
+  id               String   @id @default(uuid())
+  merchantId       String   @unique
+  availableBalance Decimal  @default(0) @db.Decimal(18, 4)
+  pendingBalance   Decimal  @default(0) @db.Decimal(18, 4)
+  currency         String   @default("USD")
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  merchant Merchant @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+
+  @@index([merchantId])
+}
+
+model Customer {
+  id         String   @id @default(uuid())
+  merchantId String
+  email      String
+  name       String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  merchant       Merchant        @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+  paymentMethods PaymentMethod[]
+  paymentIntents PaymentIntent[]
+
+  @@unique([merchantId, email]) // Multi-tenant: dos merchants distintos pueden tener clientes con el mismo email
+  @@index([merchantId])
+}
+
+model PaymentMethod {
+  id          String    @id @default(uuid())
+  customerId  String
+  token       String    @unique  // Prefijo tok_ — referencia opaca al vault
+  last4       String              // Últimos 4 dígitos del PAN
+  brand       CardBrand           // Derivada del BIN/prefijo
+  expMonth    Int                 // 1-12
+  expYear     Int                 // Año de vencimiento (4 dígitos)
+  fingerprint String              // SHA-256 del PAN completo — detecta duplicados sin poder revertir al número
+  isDefault   Boolean   @default(false)
+  createdAt   DateTime  @default(now())
+
+  customer       Customer        @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  paymentIntents PaymentIntent[]
+
+  @@index([customerId])
+  @@index([fingerprint])
+}
+
+model PaymentIntent {
+  id                  String              @id @default(uuid())
+  clientSecret        String              @unique @map("client_secret")
+  merchantId          String
+  customerId          String?
+  paymentMethodId     String?
+  amount              Decimal             @db.Decimal(18, 4)
+  currency            String
+  status              PaymentIntentStatus @default(REQUIRES_PAYMENT_METHOD)
+  captureMethod       CaptureMethod       @default(AUTOMATIC)
+  statementDescriptor String?
+  failureReason       String?
+  cancellationReason  String?
+  retryCount          Int                 @default(0)
+  lastError           String?
+  metadata            Json?
+  createdAt           DateTime            @default(now())
+  updatedAt           DateTime            @updatedAt
+
+  merchant            Merchant             @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+  customer            Customer?            @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  paymentMethod       PaymentMethod?       @relation(fields: [paymentMethodId], references: [id], onDelete: SetNull)
+  refunds             Refund[]
+  balanceTransactions BalanceTransaction[]
+
+  @@index([merchantId])
+  @@index([status])
+}
+
+model Refund {
+  id              String       @id @default(uuid())
+  merchantId      String
+  paymentIntentId String
+  amount          Decimal      @db.Decimal(18, 4)
+  currency        String
+  status          RefundStatus @default(SUCCEEDED)
+  reason          String?
+  metadata        Json?
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  merchant            Merchant             @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+  paymentIntent       PaymentIntent        @relation(fields: [paymentIntentId], references: [id], onDelete: Cascade)
+  balanceTransactions BalanceTransaction[]
+
+  @@index([merchantId])
+  @@index([paymentIntentId])
+}
+
+model Payout {
+  id                     String       @id @default(uuid())
+  merchantId             String
+  amount                 Decimal      @db.Decimal(18, 4)
+  currency               String       @default("USD")
+  status                 PayoutStatus @default(PENDING)
+  destinationDescription String       @default("Cuenta bancaria simulada ****1234")
+  failureReason          String?
+  createdAt              DateTime     @default(now())
+  updatedAt              DateTime     @updatedAt
+
+  merchant            Merchant             @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+  balanceTransactions BalanceTransaction[]
+
+  @@index([merchantId])
+  @@index([status])
+}
+
+model BalanceTransaction {
+  id              String                 @id @default(uuid())
+  merchantId      String
+  type            BalanceTransactionType
+  amount          Decimal                @db.Decimal(18, 4)
+  fee             Decimal                @db.Decimal(18, 4)
+  net             Decimal                @db.Decimal(18, 4)
+  currency        String
+  balanceAfter    Decimal                @db.Decimal(18, 4)
+  paymentIntentId String?
+  refundId        String?
+  payoutId        String?
+  description     String?
+  createdAt       DateTime               @default(now())
+
+  merchant      Merchant       @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+  paymentIntent PaymentIntent? @relation(fields: [paymentIntentId], references: [id], onDelete: SetNull)
+  refund        Refund?        @relation(fields: [refundId], references: [id], onDelete: SetNull)
+  payout        Payout?        @relation(fields: [payoutId], references: [id], onDelete: SetNull)
+
+  @@index([merchantId])
+  @@index([paymentIntentId])
+  @@index([refundId])
+  @@index([payoutId])
+}
+
+model PlatformRevenue {
+  id           String   @id @default("singleton")
+  totalRevenue Decimal  @default(0) @db.Decimal(18, 4)
+  currency     String   @default("USD")
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+}
+
+enum DashboardRole {
+  MERCHANT_ADMIN
+  PLATFORM_ADMIN
+}
+
+model DashboardUser {
+  id                      String        @id @default(uuid())
+  email                   String        @unique
+  passwordHash            String        // Hash bcrypt/argon2 resistente a timing attacks
+  role                    DashboardRole @default(MERCHANT_ADMIN)
+  merchantId              String?       // Obligatorio para MERCHANT_ADMIN, null en PLATFORM_ADMIN
+  currentRefreshTokenHash String?       // Para rotación y revocación del refresh token de sesión
+  tokenVersion            Int           @default(0) // Versión de token para revocación instantánea de JWT
+  isActive                Boolean       @default(true)
+  createdAt               DateTime      @default(now())
+  updatedAt               DateTime      @updatedAt
+
+  merchant                Merchant?     @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+
+  @@index([email])
+  @@index([merchantId])
+  @@index([role])
+}

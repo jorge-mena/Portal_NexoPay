@@ -1,0 +1,31 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    background-color: #0B0F19;
+    color: #F3F4F6;
+  }
+}
+
+/* Custom card metallic gradient effects */
+.card-metallic-visa {
+  background: linear-gradient(135deg, #1E1B4B 0%, #312E81 50%, #4338CA 100%);
+}
+
+.card-metallic-mastercard {
+  background: linear-gradient(135deg, #450A0A 0%, #7F1D1D 50%, #991B1B 100%);
+}
+
+.card-metallic-amex {
+  background: linear-gradient(135deg, #064E3B 0%, #047857 50%, #059669 100%);
+}
+
+.card-metallic-discover {
+  background: linear-gradient(135deg, #78350F 0%, #D97706 50%, #F59E0B 100%);
+}
+
+.card-metallic-default {
+  background: linear-gradient(135deg, #111827 0%, #1F2937 50%, #374151 100%);
+}
